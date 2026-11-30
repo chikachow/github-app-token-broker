@@ -1,5 +1,5 @@
 import { errors } from "jose";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import {
   createOidcIdTokenAuthenticator,
@@ -94,14 +94,14 @@ describe("OIDC ID Token Authenticator", () => {
     ).resolves.toEqual(expectedFailure("subject_token_rejected", "ERR_OIDC_ISSUER_NOT_REGISTERED"));
     const malformedToken = await authenticator.authenticateIdToken("not-a-jwt");
     expect(malformedToken).toEqual(expectedFailure("subject_token_rejected", "ERR_JWT_INVALID"));
-    void ({
+    expectTypeOf<AuthenticationFailure>({
       failure: {
         // @ts-expect-error Provider HTTP status is not valid subject-token rejection diagnostics.
         diagnostics: { providerHttpStatus: 401 },
         kind: "subject_token_rejected",
       },
       ok: false,
-    } satisfies AuthenticationFailure);
+    });
     await expect(
       authenticator.authenticateIdToken(await signedIdToken({ claimOverrides: { iss: "" } })),
     ).resolves.toEqual(expectedFailure("subject_token_rejected", "ERR_JWT_INVALID"));

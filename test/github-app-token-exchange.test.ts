@@ -9,7 +9,7 @@ import {
 } from "@github-app-token-broker/token-exchange";
 import { decodeJwt, errors } from "jose";
 import { OidcProviderMetadataValidationError } from "@github-app-token-broker/oidc/provider-metadata";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import {
   accessTokenType,
@@ -1069,8 +1069,6 @@ const runtimeDependencies = {
   fetch: fetchGitHubActionsTokenExchangeExternalTestDouble,
   now: () => testNow,
 } satisfies TokenExchangeRuntimeDependencies;
-const publicHandler: TokenExchangeHandler = createGitHubAppTokenExchange(
-  testGitHubActionsTokenExchangeConfiguration,
-  runtimeDependencies,
-);
-void publicHandler;
+expectTypeOf(
+  createGitHubAppTokenExchange(testGitHubActionsTokenExchangeConfiguration, runtimeDependencies),
+).toExtend<TokenExchangeHandler>();

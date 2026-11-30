@@ -13,10 +13,11 @@ import {
   type TokenExchangeRuntimeDependencies,
 } from "@github-app-token-broker/token-exchange";
 
+declare function expectType<T>(value: T): void;
+
 declare const composition: TokenExchangeComposition;
 declare const unexpectedFailure: unknown;
-const failureResponse: Response = unexpectedTokenExchangeFailureResponse(unexpectedFailure);
-void failureResponse;
+expectType<Response>(unexpectedTokenExchangeFailureResponse(unexpectedFailure));
 
 const configuration = Object.freeze({
   composition,
@@ -38,10 +39,8 @@ const runtime = Object.freeze({
   now: () => new Date(),
 }) satisfies TokenExchangeRuntimeDependencies;
 const handler: GitHubAppTokenExchangeHandler = createGitHubAppTokenExchange(configuration, runtime);
-const paths: readonly string[] = handler.tokenEndpointPaths;
-const fetchHandler: TokenExchangeHandler = handler;
-void paths;
-void fetchHandler;
+expectType<readonly string[]>(handler.tokenEndpointPaths);
+expectType<TokenExchangeHandler>(handler);
 const request = new Request("https://broker.example/github/apps/fixture-app/token", {
   method: "POST",
 });
@@ -63,7 +62,7 @@ const selected: TokenExchangeHandler = compiled.bindPrivateKey(
 );
 void selected(request, context);
 
-const invalidConfiguration: GitHubAppTokenExchangeConfiguration = {
+expectType<GitHubAppTokenExchangeConfiguration>({
   ...configuration,
   githubApps: [
     {
@@ -72,18 +71,14 @@ const invalidConfiguration: GitHubAppTokenExchangeConfiguration = {
       apiBaseUrl: "https://attacker.invalid",
     },
   ],
-};
-
-void invalidConfiguration;
+});
 
 const workerBindings = {
   GITHUB_APP_ID: "1",
   GITHUB_APP_PRIVATE_KEY: "fixture-private-key",
 };
-const invalidWorkerBindingConfiguration: GitHubAppTokenExchangeConfiguration = {
+expectType<GitHubAppTokenExchangeConfiguration>({
   ...configuration,
   // @ts-expect-error Worker binding names are adapted before runtime-neutral composition.
   githubApps: workerBindings,
-};
-
-void invalidWorkerBindingConfiguration;
+});
