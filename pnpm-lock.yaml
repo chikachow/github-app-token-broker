@@ -20,8 +20,8 @@ catalogs:
       specifier: 6.2.18
       version: 6.2.18
     tsdown:
-      specifier: 0.23.7
-      version: 0.23.7
+      specifier: 0.23.8
+      version: 0.23.8
     typescript:
       specifier: 7.0.2
       version: 7.0.2
@@ -222,7 +222,7 @@ importers:
         version: 24.19.4
       tsdown:
         specifier: 'catalog:'
-        version: 0.23.7(oxc-resolver@11.24.2)(typescript@7.0.2)
+        version: 0.23.8(oxc-resolver@11.24.2)(typescript@7.0.2)
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -244,7 +244,7 @@ importers:
         version: 24.19.4
       tsdown:
         specifier: 'catalog:'
-        version: 0.23.7(oxc-resolver@11.24.2)(typescript@7.0.2)
+        version: 0.23.8(oxc-resolver@11.24.2)(typescript@7.0.2)
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -2214,14 +2214,14 @@ packages:
   tr46@0.0.3:
     resolution: {integrity: sha512-N3WMsuqV66lT30CrXNbEjx4GEwlow3v6rr4mCcv6prnfwhS01rkgyFdjPNBYd9br7LpXV1+Emh01fHnq2Gdgrw==}
 
-  tsdown@0.23.7:
-    resolution: {integrity: sha512-w9nmWyEimfqQ7/HpVeKTldAeBvWGXiaWyNP7xaxSrr0GhKxsngEyTWqk1nOruRqvqRSkdpMMkpV2BcoWfLB4Uw==}
+  tsdown@0.23.8:
+    resolution: {integrity: sha512-f8KCYyJhd1fV2tPVGbPCbWGOLtnOiAntgfQoK1e7nWnuY4MpudJB4JTPzQ4mA7ANcDs/vTCQfQXJWieZ5MVxeQ==}
     engines: {node: ^22.18.0 || ^24.11.0 || >=26.0.0}
     hasBin: true
     peerDependencies:
       '@arethetypeswrong/core': ^0.18.1
-      '@tsdown/css': 0.23.7
-      '@tsdown/exe': 0.23.7
+      '@tsdown/css': 0.23.8
+      '@tsdown/exe': 0.23.8
       '@vitejs/devtools': '*'
       publint: ^0.3.8
       tsx: '*'
@@ -3924,7 +3924,7 @@ snapshots:
 
   tr46@0.0.3: {}
 
-  tsdown@0.23.7(oxc-resolver@11.24.2)(typescript@7.0.2):
+  tsdown@0.23.8(oxc-resolver@11.24.2)(typescript@7.0.2):
     dependencies:
       cac: 7.1.1
       defu: 6.1.7
