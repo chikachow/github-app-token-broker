@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: chikachow/cyspbot-app-token-action@bf8d299cd20f755c47feb733e3c0f56331a4b49e # v0.0.12
+      - uses: chikachow/cyspbot-app-token-action@64318646a342423c08fa5d48e87203238aa9b1c8 # v0.0.13
         id: cyspbot
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
