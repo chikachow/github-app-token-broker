@@ -1,3 +1,4 @@
+import { expectPending } from "./upstream.ts";
 import { issueInstallationAccessToken } from "@github-app-token-broker/github/app";
 import {
   type GitHubInstallationPermissions,
@@ -122,26 +123,19 @@ describe("GitHub issuance response validation", () => {
 
   it("awaits revocation and contains its failure without returning the credential", async () => {
     const revocationStarted = Promise.withResolvers<void>();
-    const revocation = Promise.withResolvers<Response>();
-    let completed = false;
+    const revocation = Promise.withResolvers<void>();
     const result = issue({ ...validResponse, permissions: {} }, [], {
-      revoke: () => {
+      revoke: async () => {
         revocationStarted.resolve();
-        return revocation.promise;
+        await revocation.promise;
+        throw new Error(`private revocation failure ${mintedToken}`);
       },
-    }).then((value) => {
-      completed = true;
-      return value;
     });
-
-    await Promise.race([
-      revocationStarted.promise,
-      result.then(() => {
-        throw new Error("issuance completed before revocation");
-      }),
-    ]);
-    expect(completed).toBe(false);
-    revocation.reject(new Error(`private revocation failure ${mintedToken}`));
+    try {
+      await expectPending(result, revocationStarted.promise);
+    } finally {
+      revocation.resolve();
+    }
     const failure = await result;
     expect(failure).toMatchObject({
       error: { status: 502, upstreamStatus: 201 },

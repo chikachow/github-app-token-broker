@@ -1,5 +1,8 @@
-import { once } from "node:events";
-import { createServer } from "node:http";
+import {
+  expectUnfinishedResponseClosed,
+  expectLateFailureContained,
+  lateFailures,
+} from "./upstream.ts";
 
 import { createOidcIdTokenAuthenticator } from "@github-app-token-broker/oidc/id-token-authenticator";
 import { describe, expect, it, vi } from "vitest";
@@ -16,47 +19,14 @@ import {
 
 describe("OIDC HTTP Node runtime", () => {
   it("closes a native Fetch response after rejecting an unfinished provider error body", async () => {
-    const responseClosed = Promise.withResolvers<void>();
-    const upstream = createServer((_request, response) => {
-      response.on("close", () => responseClosed.resolve());
-      response.writeHead(503, { "content-type": "application/json" });
-      response.write('{"message":"private upstream failure"}');
-    });
-    const listening = once(upstream, "listening");
-    upstream.listen(0, "127.0.0.1");
-    await listening;
-    let closeDeadline: ReturnType<typeof setTimeout> | undefined;
-
-    try {
-      const address = upstream.address();
-      if (address === null || typeof address === "string") {
-        throw new Error("expected a loopback upstream address");
-      }
-
-      const authenticator = testAuthenticator(async (input, init) => {
-        expect(input).toEqual(new URL(`${issuer}/.well-known/openid-configuration`));
-
-        return fetch(`http://127.0.0.1:${address.port}`, init);
-      });
-
-      await expect(authenticator.authenticateIdToken(await signedIdToken())).resolves.toEqual(
+    const url = `${issuer}/.well-known/openid-configuration`;
+    await expectUnfinishedResponseClosed(url, async (fetch) => {
+      await expect(
+        testAuthenticator(fetch).authenticateIdToken(await signedIdToken()),
+      ).resolves.toEqual(
         expectedFailure("provider_unavailable", "ERR_OIDC_PROVIDER_CONFIGURATION_HTTP_STATUS", 503),
       );
-      await Promise.race([
-        responseClosed.promise,
-        new Promise<never>((_resolve, reject) => {
-          closeDeadline = setTimeout(() => {
-            reject(new Error("upstream response was not promptly closed"));
-          }, 1000);
-        }),
-      ]);
-    } finally {
-      clearTimeout(closeDeadline);
-      upstream.closeAllConnections();
-      await new Promise<void>((resolve, reject) => {
-        upstream.close((error) => (error === undefined ? resolve() : reject(error)));
-      });
-    }
+    });
   });
 
   it.each(["Provider Configuration", "JWK Set"] as const)(
@@ -96,46 +66,18 @@ describe("OIDC HTTP Node runtime", () => {
     },
   );
 
-  it.each(["Fetch rejection", "cancellation rejection"] as const)(
-    "contains a late %s after the provider deadline",
-    async (failure) => {
-      const deadline = new AbortController();
-      const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
-      const upstream = Promise.withResolvers<Response>();
-      const requestStarted = Promise.withResolvers<void>();
-      const cancel = vi.fn(async () => {
-        throw new Error("private cancellation failure");
-      });
-      const authenticator = testAuthenticator(() => {
-        requestStarted.resolve();
-
-        return upstream.promise;
-      });
-
-      try {
-        const result = authenticator.authenticateIdToken(await signedIdToken());
-        await requestStarted.promise;
-        deadline.abort(new DOMException("private deadline failure", "TimeoutError"));
-        const expected = expectedFailure(
-          "provider_unavailable",
-          "ERR_OIDC_PROVIDER_CONFIGURATION_TIMEOUT",
+  it.each(lateFailures)("contains a late %s after the provider deadline", async (failure) => {
+    const token = await signedIdToken();
+    await expectLateFailureContained(
+      failure,
+      (fetch) => testAuthenticator(fetch).authenticateIdToken(token),
+      async (result) => {
+        await expect(result).resolves.toEqual(
+          expectedFailure("provider_unavailable", "ERR_OIDC_PROVIDER_CONFIGURATION_TIMEOUT"),
         );
-        await expect(result).resolves.toEqual(expected);
-
-        if (failure === "Fetch rejection") {
-          upstream.reject(new Error("private late Fetch failure"));
-        } else {
-          upstream.resolve(new Response(new ReadableStream<Uint8Array>({ cancel })));
-        }
-
-        await new Promise(setImmediate);
-        await expect(result).resolves.toEqual(expected);
-        expect(cancel).toHaveBeenCalledTimes(failure === "Fetch rejection" ? 0 : 1);
-      } finally {
-        timeout.mockRestore();
-      }
-    },
-  );
+      },
+    );
+  });
 
   it("cancels a response received immediately before the provider deadline", async () => {
     const deadline = new AbortController();

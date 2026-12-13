@@ -907,10 +907,17 @@ describe("GitHub App Token Exchange public interface", () => {
       expect(revocationRequests).toHaveLength(1);
       expect(revocationRequests[0]?.headers.get("authorization")).toBe("Bearer ghs_test_token");
       expect(cancel).toHaveBeenCalledOnce();
-      const serializedLog = JSON.stringify(consoleError.mock.calls);
-      expect(serializedLog).not.toContain(observerFailure);
-      expect(serializedLog).not.toContain("private revocation response");
-      expect(serializedLog).not.toContain("ghs_test_token");
+      expect(consoleError.mock.calls).toStrictEqual([
+        [
+          {
+            event: "installation_access_token_release_failed",
+            github_app: { client_id: "Iv1.fixtureApp" },
+            stage: "observation",
+            revocation_outcome: "failed",
+          },
+        ],
+        [{ event: "token_exchange_request_failed", error: { name: "Error" } }],
+      ]);
     } finally {
       cancellation.resolve();
       await revocationResponse.body?.cancel();

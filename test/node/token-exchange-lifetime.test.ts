@@ -1,3 +1,4 @@
+import { expectPending } from "./upstream.ts";
 import { authenticateOidcIdToken } from "../../packages/token-exchange/dist/authentication.js";
 import {
   createTokenExchangeLifetime,
@@ -13,12 +14,29 @@ import {
 import { testNow } from "../support/constants.ts";
 import { testPrivateKeyPem } from "../support/rsa-test-key-pair.ts";
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
+function issuanceFixture({
+  now = () => testNow,
+  onGitHubRequest,
+}: {
+  now?: () => Date;
+  onGitHubRequest?: (request: Request) => Response | Promise<Response> | undefined;
+} = {}) {
+  const methods: string[] = [];
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const exchange = createGitHubAppTokenExchange(configuration, {
+    now,
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).hostname === "api.github.com") {
+        methods.push(request.method);
+        const response = onGitHubRequest?.(request);
+        if (response !== undefined) return response;
+        if (request.method === "DELETE") return new Response(null, { status: 204 });
+      }
+      return fetchGitHubActionsTokenExchangeExternalTestDouble(request);
+    },
   });
-  return { promise, resolve };
+  return { exchange, methods, log };
 }
 
 afterEach(() => {
@@ -61,18 +79,10 @@ describe("Token Exchange request lifetime", () => {
   it("retains credential ownership through the final clock read before response construction", async () => {
     const abort = new AbortController();
     let acknowledged = false;
-    const methods: string[] = [];
-    const exchange = createGitHubAppTokenExchange(configuration, {
+    const { exchange, methods } = issuanceFixture({
       now() {
         if (acknowledged) abort.abort();
         return testNow;
-      },
-      fetch: (input, init) => {
-        const request = new Request(input, init);
-        if (new URL(request.url).hostname === "api.github.com") methods.push(request.method);
-        if (request.method === "DELETE")
-          return Promise.resolve(new Response(null, { status: 204 }));
-        return fetchGitHubActionsTokenExchangeExternalTestDouble(request);
       },
     });
     const response = await exchange(
@@ -99,7 +109,16 @@ describe("Token Exchange request lifetime", () => {
       let elapsed = 0;
       let acknowledged = false;
       vi.spyOn(performance, "now").mockImplementation(() => elapsed);
-      const methods: string[] = [];
+      const { exchange, methods } = issuanceFixture({
+        now() {
+          if (acknowledged && boundary === "release") elapsed = 45_000;
+          return testNow;
+        },
+        onGitHubRequest(request) {
+          if (request.method === "GET" && boundary === "installation lookup") elapsed = 45_000;
+          return undefined;
+        },
+      });
       if (boundary === "mint transport setup") {
         const timeout = AbortSignal.timeout.bind(AbortSignal);
         vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {
@@ -107,21 +126,6 @@ describe("Token Exchange request lifetime", () => {
           return timeout(milliseconds);
         });
       }
-      const exchange = createGitHubAppTokenExchange(configuration, {
-        now() {
-          if (acknowledged && boundary === "release") elapsed = 45_000;
-          return testNow;
-        },
-        fetch: async (input, init) => {
-          const request = new Request(input, init);
-          if (new URL(request.url).hostname === "api.github.com") {
-            methods.push(request.method);
-            if (request.method === "GET" && boundary === "installation lookup") elapsed = 45_000;
-            if (request.method === "DELETE") return new Response(null, { status: 204 });
-          }
-          return fetchGitHubActionsTokenExchangeExternalTestDouble(request);
-        },
-      });
       const response = await exchange(await githubActionsTokenExchangeRequest(), {
         observe: async (event) => {
           if (event.fields["event"] === "installation_access_token_issuance_succeeded") {
@@ -136,73 +140,79 @@ describe("Token Exchange request lifetime", () => {
   );
 
   it.each([
-    { boundary: "deadline", status: 503 },
-    { boundary: "credential expiry", status: 502 },
-    { boundary: "invalid local clock", status: 500 },
-  ])(
-    "discards a private response if construction crosses $boundary",
-    async ({ boundary, status }) => {
-      let acknowledged = false;
-      let constructed = false;
-      const methods: string[] = [];
-      vi.spyOn(performance, "now").mockImplementation(() =>
-        constructed && boundary === "deadline" ? 45_000 : 0,
-      );
-      vi.stubGlobal(
-        "Response",
-        class extends Response {
-          constructor(body?: BodyInit | null, init?: ResponseInit) {
-            super(body, init);
-            if (acknowledged) constructed = true;
-          }
-        },
-      );
-      const exchange = createGitHubAppTokenExchange(configuration, {
-        now() {
-          if (!constructed) return testNow;
-          if (boundary === "invalid local clock") return new Date(NaN);
-          if (boundary === "credential expiry") return new Date("2030-01-01T00:00:00Z");
-          return testNow;
-        },
-        fetch: async (input, init) => {
-          const request = new Request(input, init);
-          if (new URL(request.url).hostname === "api.github.com") methods.push(request.method);
-          if (request.method === "DELETE") return new Response(null, { status: 204 });
-          return fetchGitHubActionsTokenExchangeExternalTestDouble(request);
-        },
-      });
-      const response = await exchange(await githubActionsTokenExchangeRequest(), {
-        observe: async (event) => {
-          if (event.fields["event"] === "installation_access_token_issuance_succeeded")
-            acknowledged = true;
-        },
-      });
-      expect(constructed).toBe(true);
-      expect(response.status).toBe(status);
-      expect(methods).toEqual(["GET", "POST", "DELETE"]);
-    },
-  );
-
-  it("preserves an invalid mint response when revocation consumes the remaining budget", async () => {
-    let elapsed = 0;
-    const methods: string[] = [];
-    const observations: unknown[] = [];
-    vi.spyOn(performance, "now").mockImplementation(() => elapsed);
-    const exchange = createGitHubAppTokenExchange(configuration, {
-      now: () => testNow,
-      fetch: async (input, init) => {
-        const request = new Request(input, init);
-        if (new URL(request.url).hostname === "api.github.com") {
-          methods.push(request.method);
-          if (request.method === "POST")
-            return Response.json({ token: "synthetic-invalid-mint" }, { status: 201 });
-          if (request.method === "DELETE") {
-            elapsed = 45_000;
-            return new Response(null, { status: 204 });
+    { boundary: "deadline", status: 503, stage: "lifetime" },
+    { boundary: "credential expiry", status: 502, stage: "expiry" },
+    { boundary: "invalid local clock", status: 500, stage: "expiry" },
+    { boundary: "response construction failure", status: 500, stage: "response" },
+  ])("discards the private response on $boundary", async ({ boundary, status, stage }) => {
+    let acknowledged = false;
+    let constructed = false;
+    vi.spyOn(performance, "now").mockImplementation(() =>
+      constructed && boundary === "deadline" ? 45_000 : 0,
+    );
+    vi.stubGlobal(
+      "Response",
+      class extends Response {
+        constructor(body?: BodyInit | null, init?: ResponseInit) {
+          super(body, init);
+          if (acknowledged && this.status === 200) {
+            constructed = true;
+            if (boundary === "response construction failure")
+              throw new Error("private response failure");
           }
         }
-        return fetchGitHubActionsTokenExchangeExternalTestDouble(request);
       },
+    );
+    const { exchange, methods, log } = issuanceFixture({
+      now() {
+        if (!constructed) return testNow;
+        if (boundary === "invalid local clock") return new Date(NaN);
+        if (boundary === "credential expiry") return new Date("2029-12-31T23:59:59.001Z");
+        return testNow;
+      },
+    });
+    const response = await exchange(await githubActionsTokenExchangeRequest(), {
+      observe: async (event) => {
+        if (event.fields["event"] === "installation_access_token_issuance_succeeded")
+          acknowledged = true;
+      },
+    });
+    expect(constructed).toBe(true);
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({
+      error: status === 503 ? "temporarily_unavailable" : "server_error",
+    });
+    expect(methods).toEqual(["GET", "POST", "DELETE"]);
+    const expectedLogs: unknown[][] = [
+      [
+        {
+          event: "installation_access_token_release_failed",
+          github_app: { client_id: "Iv1.fixtureApp" },
+          stage,
+          revocation_outcome: "succeeded",
+        },
+      ],
+    ];
+    if (status === 500) {
+      expectedLogs.push([{ event: "token_exchange_request_failed", error: { name: "Error" } }]);
+    }
+    expect(log.mock.calls).toStrictEqual(expectedLogs);
+  });
+
+  it("preserves the mint failure when revocation exhausts the budget and fallback logging throws", async () => {
+    let elapsed = 0;
+    const observations: unknown[] = [];
+    vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+    const { exchange, methods, log } = issuanceFixture({
+      onGitHubRequest(request) {
+        if (request.method === "POST")
+          return Response.json({ token: "synthetic-invalid-mint" }, { status: 201 });
+        if (request.method === "DELETE") elapsed = 45_000;
+        return undefined;
+      },
+    });
+    log.mockImplementation(() => {
+      throw new Error("fallback unavailable");
     });
     const response = await exchange(await githubActionsTokenExchangeRequest(), {
       observe: async (event) => {
@@ -211,8 +221,17 @@ describe("Token Exchange request lifetime", () => {
     });
     expect(response.status).toBe(502);
     expect(methods).toEqual(["GET", "POST", "DELETE"]);
-    expect(observations).toContain("installation_access_token_issuance_started");
-    expect(observations).not.toContain("installation_access_token_issuance_failed");
+    expect(observations).toEqual(["installation_access_token_issuance_started"]);
+    expect(log.mock.calls).toStrictEqual([
+      [
+        {
+          event: "installation_access_token_release_failed",
+          github_app: { client_id: "Iv1.fixtureApp" },
+          stage: "upstream_response",
+          revocation_outcome: "succeeded",
+        },
+      ],
+    ]);
   });
 
   it("bounds body acquisition through the public handler", async () => {
@@ -239,8 +258,8 @@ describe("Token Exchange request lifetime", () => {
   });
 
   it("retains a shared issuer refresh when one caller stops waiting", async () => {
-    const started = deferred<void>();
-    const discovery = deferred<Response>();
+    const started = Promise.withResolvers<void>();
+    const discovery = Promise.withResolvers<Response>();
     const abort = new AbortController();
     const retained: Promise<void>[] = [];
     let discoveryRequests = 0;
@@ -269,12 +288,8 @@ describe("Token Exchange request lifetime", () => {
     const second = exchange(await githubActionsTokenExchangeRequest(), { observe: async () => {} });
     abort.abort();
     expect((await first).status).toBe(503);
-    let refreshCompleted = false;
-    void retained[0]!.then(() => {
-      refreshCompleted = true;
-    });
-    await Promise.resolve();
-    expect(refreshCompleted).toBe(false);
+    expect(retained).toHaveLength(1);
+    await expectPending(retained[0]!);
     discovery.resolve(
       await fetchGitHubActionsTokenExchangeExternalTestDouble(
         "https://token.actions.githubusercontent.com/.well-known/openid-configuration",
@@ -346,8 +361,8 @@ describe("Token Exchange request lifetime", () => {
   });
 
   it("bounds secret resolution and never mints after a late secret arrives", async () => {
-    const entered = deferred<void>();
-    const secret = deferred<string>();
+    const entered = Promise.withResolvers<void>();
+    const secret = Promise.withResolvers<string>();
     const requests: Request[] = [];
     const exchange = createGitHubAppTokenExchange(
       {
@@ -397,22 +412,11 @@ describe("Token Exchange request lifetime", () => {
     "installation_access_token_issuance_started",
     "installation_access_token_issuance_succeeded",
   ])("fails closed when %s acknowledgement times out", async (event) => {
-    const entered = deferred<void>();
-    const acknowledgement = deferred<void>();
-    const githubMethods: string[] = [];
-    const exchange = createGitHubAppTokenExchange(configuration, {
-      now: () => testNow,
-      fetch: (input, init) => {
-        const request = new Request(input, init);
-        if (new URL(request.url).hostname === "api.github.com") githubMethods.push(request.method);
-        if (request.method === "DELETE")
-          return Promise.resolve(new Response(null, { status: 204 }));
-        return fetchGitHubActionsTokenExchangeExternalTestDouble(request);
-      },
-    });
+    const entered = Promise.withResolvers<void>();
+    const acknowledgement = Promise.withResolvers<void>();
+    const { exchange, methods } = issuanceFixture();
     const request = await githubActionsTokenExchangeRequest();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    vi.spyOn(console, "error").mockImplementation(() => {});
     let response: Response | undefined;
     const pending = exchange(request, {
       observe: (observation) => {
@@ -434,50 +438,56 @@ describe("Token Exchange request lifetime", () => {
       acknowledgement.resolve();
       await pending;
     }
-    expect(githubMethods).toEqual(event.endsWith("started") ? [] : ["GET", "POST", "DELETE"]);
+    expect(methods).toEqual(event.endsWith("started") ? [] : ["GET", "POST", "DELETE"]);
   });
 
   it("awaits an in-flight mint and revokes it after cancellation instead of releasing it", async () => {
-    const mintStarted = deferred<void>();
-    const mint = deferred<Response>();
+    const mintStarted = Promise.withResolvers<void>();
+    const mint = Promise.withResolvers<Response>();
+    const revocationStarted = Promise.withResolvers<Request>();
+    const revocation = Promise.withResolvers<Response>();
     const abort = new AbortController();
-    const methods: string[] = [];
-    const exchange = createGitHubAppTokenExchange(configuration, {
-      now: () => testNow,
-      fetch: (input, init) => {
-        const request = new Request(input, init);
-        if (new URL(request.url).hostname === "api.github.com") methods.push(request.method);
+    const { exchange, methods } = issuanceFixture({
+      onGitHubRequest(request) {
         if (request.method === "POST") {
           mintStarted.resolve();
           return mint.promise;
         }
-        if (request.method === "DELETE")
-          return Promise.resolve(new Response(null, { status: 204 }));
-        return fetchGitHubActionsTokenExchangeExternalTestDouble(request);
+        if (request.method === "DELETE") {
+          revocationStarted.resolve(request);
+          return revocation.promise;
+        }
+        return undefined;
       },
     });
     const request = new Request(await githubActionsTokenExchangeRequest(), {
       signal: abort.signal,
     });
-    let settled = false;
-    const pending = exchange(request, { observe: async () => {} }).then((response) => {
-      settled = true;
-      return response;
-    });
+    const pending = exchange(request, { observe: async () => {} });
     await mintStarted.promise;
     abort.abort();
-    await Promise.resolve();
-    expect(settled).toBe(false);
-    mint.resolve(
-      Response.json(
-        {
-          token: "synthetic-token",
-          expires_at: "2030-01-01T00:00:00Z",
-          permissions: { contents: "write", pull_requests: "write" },
-        },
-        { status: 201 },
-      ),
-    );
+    try {
+      await expectPending(pending);
+    } finally {
+      mint.resolve(
+        Response.json(
+          {
+            token: "synthetic-token",
+            expires_at: "2030-01-01T00:00:00Z",
+            permissions: { contents: "write", pull_requests: "write" },
+          },
+          { status: 201 },
+        ),
+      );
+    }
+    try {
+      await expectPending(pending, revocationStarted.promise);
+      const revoke = await revocationStarted.promise;
+      expect(revoke.headers.get("authorization")).toBe("Bearer synthetic-token");
+      expect(revoke.signal.aborted).toBe(false);
+    } finally {
+      revocation.resolve(new Response(null, { status: 204 }));
+    }
     const response = await pending;
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "temporarily_unavailable" });
@@ -486,17 +496,7 @@ describe("Token Exchange request lifetime", () => {
 
   it("revokes a token that expires while its success observation is acknowledged", async () => {
     let now = testNow;
-    const methods: string[] = [];
-    const exchange = createGitHubAppTokenExchange(configuration, {
-      now: () => now,
-      fetch: (input, init) => {
-        const request = new Request(input, init);
-        if (new URL(request.url).hostname === "api.github.com") methods.push(request.method);
-        if (request.method === "DELETE")
-          return Promise.resolve(new Response(null, { status: 204 }));
-        return fetchGitHubActionsTokenExchangeExternalTestDouble(request);
-      },
-    });
+    const { exchange, methods } = issuanceFixture({ now: () => now });
     const response = await exchange(await githubActionsTokenExchangeRequest(), {
       observe: async (observation) => {
         if (observation.fields["event"] === "installation_access_token_issuance_succeeded")
