@@ -1,6 +1,9 @@
-import { githubActionsTokenExchangeRequestBody } from "../support/github-actions-token-exchange.ts";
+import {
+  githubActionsTokenExchangeRequestBody,
+  testGitHubActionsTokenExchangeConfiguration,
+  fetchGitHubActionsTokenExchangeExternalTestDouble,
+} from "../support/github-actions-token-exchange.ts";
 import { test } from "@fast-check/vitest";
-import { githubActionsOidcProviderRegistration } from "@github-app-token-broker/oidc-provider-github-actions";
 import {
   createGitHubAppTokenExchange,
   type TokenExchangeObservation,
@@ -8,11 +11,7 @@ import {
 import fc from "fast-check";
 import { describe, expect } from "vitest";
 
-import { fetchGitHubActionsOidcRemoteDocumentTestDouble } from "../support/github-actions-oidc.ts";
 import { testNow } from "../support/constants.ts";
-import { fetchGitHubTestDouble } from "../support/github-api.ts";
-import { testPrivateKeyPem } from "../support/rsa-test-key-pair.ts";
-import { testGitHubActionsTokenIssuancePolicy } from "../support/github-actions-token-issuance-policy.ts";
 
 const tokenEndpoint = "https://broker.example/github/apps/fixture-app/token";
 const fixtureForm = new URLSearchParams(await githubActionsTokenExchangeRequestBody());
@@ -73,32 +72,10 @@ const formScenarioArbitrary: fc.Arbitrary<FormScenario> = fc
       });
   });
 
-const tokenExchange = createGitHubAppTokenExchange(
-  {
-    composition: {
-      oidcProviderRegistrations: [githubActionsOidcProviderRegistration],
-      tokenIssuancePolicy: testGitHubActionsTokenIssuancePolicy,
-    },
-    githubApps: [
-      {
-        slug: "fixture-app",
-        subjectTokenAudiences: ["https://broker.example"],
-        clientId: "Iv1.fixtureApp",
-        privateKey: testPrivateKeyPem,
-      },
-    ],
-  },
-  {
-    fetch: (input, init) => {
-      const request = new Request(input, init);
-
-      return new URL(request.url).hostname === "token.actions.githubusercontent.com"
-        ? fetchGitHubActionsOidcRemoteDocumentTestDouble(request)
-        : fetchGitHubTestDouble(request);
-    },
-    now: () => testNow,
-  },
-);
+const tokenExchange = createGitHubAppTokenExchange(testGitHubActionsTokenExchangeConfiguration, {
+  fetch: fetchGitHubActionsTokenExchangeExternalTestDouble,
+  now: () => testNow,
+});
 
 async function expectSuccessfulTokenExchangeForm(entries: readonly FormEntry[]): Promise<void> {
   const observations: TokenExchangeObservation[] = [];
