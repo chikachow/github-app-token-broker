@@ -1,5 +1,5 @@
 import { awaitWithAbortSignal } from "@github-app-token-broker/http/abort";
-import { readBodyUpTo } from "@github-app-token-broker/http/body";
+import { discardResponseBody, readBodyUpTo } from "@github-app-token-broker/http/body";
 import * as z from "zod";
 
 export const githubAcceptHeader = "application/vnd.github+json";
@@ -178,7 +178,7 @@ async function requestGitHubApi<Value>(
     const receivedResponse = await awaitWithAbortSignal(
       dependencies.fetch(requestUrl, requestInit).then((received) => {
         if (requestSignal.aborted) {
-          discardGitHubResponseBody(received);
+          discardResponseBody(received);
         } else {
           response = received;
         }
@@ -208,18 +208,7 @@ async function requestGitHubApi<Value>(
 
     throw new GitHubApiTransportError(`GitHub API request failed: ${path}`, response?.status);
   } finally {
-    discardGitHubResponseBody(response);
-  }
-}
-
-function discardGitHubResponseBody(response: Response | undefined): void {
-  try {
-    const body = response?.body;
-    if (body !== null && body !== undefined && !body.locked) {
-      void body.cancel().catch(() => undefined);
-    }
-  } catch {
-    // Discarding a response must not change its already selected outcome.
+    discardResponseBody(response);
   }
 }
 
