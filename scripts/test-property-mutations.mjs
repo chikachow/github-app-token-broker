@@ -41,9 +41,9 @@ const clone = join(temporaryRoot, "repository");
 try {
   runChecked("git", ["clone", "--quiet", "--local", "--no-hardlinks", repository, clone]);
   runChecked("git", ["checkout", "--quiet", "--detach", head], clone);
-  runPackageManager(["install", "--frozen-lockfile", "--ignore-scripts"], clone);
-  runPackageManager(["run", "build"], clone);
-  runPackageManager(["run", "typecheck:built"], clone);
+  runChecked("pnpm", ["install", "--frozen-lockfile", "--ignore-scripts"], clone);
+  runChecked("pnpm", ["run", "build"], clone);
+  runChecked("pnpm", ["run", "typecheck:built"], clone);
 
   const controls = runControlLanes(clone);
   const results = [];
@@ -62,8 +62,8 @@ try {
 
       writeFileSync(sourcePath, mutated);
       try {
-        runPackageManager(["run", "build"], clone);
-        runPackageManager(["run", "typecheck:built"], clone);
+        runChecked("pnpm", ["run", "build"], clone);
+        runChecked("pnpm", ["run", "typecheck:built"], clone);
       } catch (error) {
         throw new Error(`invalid-mutant ${mutation.id}: repository typecheck failed`, {
           cause: error,
@@ -94,7 +94,7 @@ try {
       });
     } finally {
       writeFileSync(sourcePath, original);
-      runPackageManager(["run", "build"], clone);
+      runChecked("pnpm", ["run", "build"], clone);
     }
   }
 
@@ -122,14 +122,6 @@ try {
 
 function git(cwd, arguments_) {
   return execFileSync("git", arguments_, { cwd, encoding: "utf8" }).trim();
-}
-
-function packageManagerInvocation(arguments_) {
-  const executable = process.env.npm_execpath;
-
-  return executable === undefined
-    ? { arguments: arguments_, command: "pnpm" }
-    : { arguments: [executable, ...arguments_], command: process.execPath };
 }
 
 function printReadableReport(report) {
@@ -267,11 +259,6 @@ function runCommand(command, arguments_, cwd) {
   });
 }
 
-function runPackageManager(arguments_, cwd) {
-  const invocation = packageManagerInvocation(arguments_);
-  runChecked(invocation.command, invocation.arguments, cwd);
-}
-
 function runVitest(cwd, lane) {
   const reportPath = join(cwd, ".property-mutation-vitest.json");
   rmSync(reportPath, { force: true });
@@ -289,8 +276,7 @@ function runVitest(cwd, lane) {
     `--reporter=${join(cwd, "scripts/property-mutation-vitest.ts")}`,
     `--outputFile=${reportPath}`,
   ];
-  const invocation = packageManagerInvocation(arguments_);
-  const result = runCommand(invocation.command, invocation.arguments, cwd);
+  const result = runCommand("pnpm", arguments_, cwd);
 
   try {
     return readMutationTestResult(result, reportPath);
