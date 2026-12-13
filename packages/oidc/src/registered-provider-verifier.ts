@@ -1,5 +1,5 @@
 import { awaitWithAbortSignal } from "@github-app-token-broker/http/abort";
-import { readBodyUpTo } from "@github-app-token-broker/http/body";
+import { discardResponseBody, readBodyUpTo } from "@github-app-token-broker/http/body";
 import {
   createLocalJWKSet,
   decodeProtectedHeader,
@@ -718,7 +718,7 @@ async function fetchAndParseOidcRemoteDocument(
           signal: requestSignal,
         }).then((received) => {
           if (requestSignal.aborted) {
-            discardOidcResponseBody(received);
+            discardResponseBody(received);
           } else {
             responseForCleanup = received;
           }
@@ -780,18 +780,7 @@ async function fetchAndParseOidcRemoteDocument(
       document,
     };
   } finally {
-    discardOidcResponseBody(responseForCleanup);
-  }
-}
-
-function discardOidcResponseBody(response: Response | undefined): void {
-  try {
-    const body = response?.body;
-    if (body !== null && body !== undefined && !body.locked) {
-      void body.cancel().catch(() => undefined);
-    }
-  } catch {
-    // Discarding a response must not change its already selected outcome.
+    discardResponseBody(responseForCleanup);
   }
 }
 

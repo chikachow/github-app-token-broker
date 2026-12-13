@@ -21,7 +21,6 @@ const accessTokenType = "urn:ietf:params:oauth:token-type:access_token";
 const legacyGithubInstallationAccessTokenType =
   "urn:chikachow:github-app-installation-access-token";
 const oidcIdTokenType = "urn:ietf:params:oauth:token-type:id_token";
-const unsupportedInvalidTargetParameters = ["audience"];
 const unsupportedInvalidRequestParameters = [
   "actor_token",
   "actor_token_type",
@@ -131,7 +130,6 @@ async function handleTokenExchangeRequestCore(
   const requestedTokenType = singleFormValue(form, "requested_token_type");
   const subjectToken = singleFormValue(form, "subject_token");
   const subjectTokenType = singleFormValue(form, "subject_token_type");
-  const tokenRequestOptions = parseInstallationAccessTokenRequestOptions(form);
 
   if (grantType === null) {
     return oauthErrorResponse(400, "invalid_request");
@@ -141,11 +139,7 @@ async function handleTokenExchangeRequestCore(
     return oauthErrorResponse(400, "unsupported_grant_type");
   }
 
-  if (subjectToken === null || subjectToken.length === 0 || subjectTokenType === null) {
-    return oauthErrorResponse(400, "invalid_request");
-  }
-
-  if (subjectTokenType !== oidcIdTokenType) {
+  if (subjectToken === null || subjectTokenType !== oidcIdTokenType) {
     return oauthErrorResponse(400, "invalid_request");
   }
 
@@ -156,11 +150,7 @@ async function handleTokenExchangeRequestCore(
     return oauthErrorResponse(400, "invalid_request");
   }
 
-  if (!tokenRequestOptions.ok) {
-    return oauthErrorResponse(400, tokenRequestOptions.error);
-  }
-
-  const tokenRequest = normalizeInstallationAccessTokenRequest(tokenRequestOptions.options);
+  const tokenRequest = parseInstallationAccessTokenRequest(form);
 
   if (!tokenRequest.ok) {
     return oauthErrorResponse(400, tokenRequest.error);
@@ -237,23 +227,6 @@ function singleFormValue(form: URLSearchParams, key: string): string | null {
   return values[0] ?? null;
 }
 
-function optionalSingleFormValue(
-  form: URLSearchParams,
-  key: string,
-): { ok: true; value: string | null } | { ok: false } {
-  const values = nonEmptyFormValues(form, key);
-
-  if (values.length === 0) {
-    return { ok: true, value: null };
-  }
-
-  if (values.length !== 1) {
-    return { ok: false };
-  }
-
-  return { ok: true, value: values[0] ?? null };
-}
-
 function hasNonEmptyFormValue(form: URLSearchParams, key: string): boolean {
   return nonEmptyFormValues(form, key).length > 0;
 }
@@ -272,79 +245,36 @@ function wwwAuthenticateChallenge(authorization: string | null): string {
   return 'Basic realm="github-app-token-broker"';
 }
 
-function optionalTokenRequestFormValue(
+function parseInstallationAccessTokenRequest(
   form: URLSearchParams,
-  key: string,
-  blankError: string,
-): { ok: true; value: string | null } | { error: string; ok: false } {
-  const parsed = optionalSingleFormValue(form, key);
-
-  if (!parsed.ok) {
-    return { error: "invalid_request", ok: false };
-  }
-
-  if (parsed.value === null) {
-    return { ok: true, value: null };
-  }
-
-  if (parsed.value.trim().length === 0) {
-    return { error: blankError, ok: false };
-  }
-
-  return { ok: true, value: parsed.value };
-}
-
-function requiredResourceFormValue(
-  form: URLSearchParams,
-): { ok: true; value: string } | { error: "invalid_target"; ok: false } {
-  const value = singleFormValue(form, "resource");
-
-  if (value === null || value.trim().length === 0) {
-    return { error: "invalid_target", ok: false };
-  }
-
-  return { ok: true, value };
-}
-
-function parseInstallationAccessTokenRequestOptions(form: URLSearchParams):
-  | {
-      ok: true;
-      options: {
-        resource: string;
-        scope: string | null;
-      };
-    }
-  | { error: string; ok: false } {
+): ReturnType<typeof normalizeInstallationAccessTokenRequest> {
   if (
     unsupportedInvalidRequestParameters.some((parameter) => hasNonEmptyFormValue(form, parameter))
   ) {
     return { error: "invalid_request", ok: false };
   }
 
-  if (
-    unsupportedInvalidTargetParameters.some((parameter) => hasNonEmptyFormValue(form, parameter))
-  ) {
+  if (hasNonEmptyFormValue(form, "audience")) {
     return { error: "invalid_target", ok: false };
   }
 
-  const scope = optionalTokenRequestFormValue(form, "scope", "invalid_scope");
-  const resource = requiredResourceFormValue(form);
-
-  if (!scope.ok) {
-    return { error: scope.error, ok: false };
+  const scopes = nonEmptyFormValues(form, "scope");
+  if (scopes.length > 1) {
+    return { error: "invalid_request", ok: false };
   }
 
-  if (!resource.ok) {
-    return { error: resource.error, ok: false };
+  // A blank scope fails here. An omitted scope is validated after the resource.
+  const scope = scopes[0] ?? null;
+  if (scope?.trim() === "") {
+    return { error: "invalid_scope", ok: false };
   }
 
-  return {
-    ok: true,
-    options: {
-      resource: resource.value,
-      scope: scope.value,
-    },
-  };
+  const resource = singleFormValue(form, "resource");
+  if (resource === null) {
+    return { error: "invalid_target", ok: false };
+  }
+
+  return normalizeInstallationAccessTokenRequest({ resource, scope });
 }
 
 function oauthTokenResponse(body: Record<string, number | string>): Response {

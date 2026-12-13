@@ -7,6 +7,17 @@ export type BoundedBodyRead =
       ok: false;
     };
 
+export function discardResponseBody(response: Response | undefined): void {
+  try {
+    const body = response?.body;
+    if (body !== null && body !== undefined && !body.locked) {
+      void body.cancel().catch(() => undefined);
+    }
+  } catch {
+    // Discarding a response must not change its already selected outcome.
+  }
+}
+
 export async function readBodyUpTo(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
