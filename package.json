@@ -58,7 +58,7 @@
     "@vitest/coverage-v8": "5.1.2",
     "fast-check": "4.11.0",
     "fastify": "catalog:",
-    "knip": "6.55.0",
+    "knip": "6.56.2",
     "oxfmt": "0.82.0",
     "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
