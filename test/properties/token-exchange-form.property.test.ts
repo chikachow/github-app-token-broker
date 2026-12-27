@@ -8,7 +8,7 @@ import {
   createGitHubAppTokenExchange,
   type TokenExchangeObservation,
 } from "@github-app-token-broker/token-exchange";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect } from "vitest";
 
 import { testNow } from "../support/constants.ts";
